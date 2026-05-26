@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>nginx + mod_zip — streaming archive demo</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:      #0f1117;
+    --surface: #1a1d27;
+    --border:  #2d3044;
+    --text:    #e2e4ef;
+    --muted:   #7a7f9a;
+    --accent:  #5b8af5;
+    --green:   #3ecf8e;
+    --amber:   #f5a623;
+    --red:     #e55353;
+    --radius:  10px;
+  }
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 40px 20px 80px;
+  }
+  .container { max-width: 860px; margin: 0 auto; }
+  header { margin-bottom: 40px; }
+  header h1 { font-size: 26px; font-weight: 600; margin-bottom: 6px; }
+  header p  { color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 600px; }
+
+  .arch-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 32px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .arch-box code {
+    display: block;
+    margin-top: 8px;
+    line-height: 1.8;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    color: #9aa5ce;
+  }
+  .arch-box .arrow { color: var(--accent); }
+
+  .section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+
+  .cards { display: grid; gap: 16px; margin-bottom: 36px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 24px;
+    transition: border-color .15s;
+  }
+  .card:hover { border-color: #404460; }
+  .card-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .badge {
+    font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+    padding: 2px 8px; border-radius: 4px;
+  }
+  .badge-local  { background: #1f3a2e; color: var(--green); }
+  .badge-remote { background: #1e2a4a; color: var(--accent); }
+  .badge-mixed  { background: #3a2a0e; color: var(--amber); }
+
+  .card h2 { font-size: 15px; font-weight: 500; }
+  .card p  { font-size: 13px; color: var(--muted); margin-bottom: 14px; line-height: 1.6; }
+
+  .file-list {
+    font-size: 12px; font-family: monospace;
+    color: #7a8ab0; margin-bottom: 16px;
+    display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .file-list span {
+    background: #12141e; border: 1px solid var(--border);
+    border-radius: 4px; padding: 2px 8px;
+  }
+
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 13px; font-weight: 500; border-radius: 6px;
+    padding: 8px 16px; cursor: pointer; border: none;
+    text-decoration: none; transition: opacity .15s;
+  }
+  .btn:hover { opacity: .85; }
+  .btn-primary   { background: var(--accent); color: #fff; }
+  .btn-secondary { background: #1e2130; color: var(--text); border: 1px solid var(--border); }
+
+  .json-panel {
+    background: #0c0e16;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-top: 14px;
+    display: none;
+    position: relative;
+  }
+  .json-panel.open { display: block; }
+  .json-panel pre {
+    font-size: 12px; font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    color: #9aa5ce; overflow: auto; max-height: 320px;
+    white-space: pre; line-height: 1.6;
+  }
+  .json-panel .close-btn {
+    position: absolute; top: 10px; right: 14px;
+    background: none; border: none; color: var(--muted);
+    font-size: 18px; cursor: pointer; line-height: 1;
+  }
+  .spinner {
+    display: inline-block; width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin .6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .how-it-works {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 24px; margin-top: 32px;
+  }
+  .how-it-works h3 { font-size: 14px; font-weight: 600; margin-bottom: 16px; color: var(--text); }
+  .step {
+    display: flex; gap: 14px; margin-bottom: 14px;
+    font-size: 13px; line-height: 1.6;
+  }
+  .step-num {
+    flex-shrink: 0; width: 24px; height: 24px;
+    background: #222540; border: 1px solid var(--border);
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; color: var(--accent);
+  }
+  .step-body strong { color: var(--text); }
+  .step-body code {
+    font-family: monospace; background: #12141e;
+    border: 1px solid var(--border); border-radius: 3px;
+    padding: 1px 5px; font-size: 11px; color: #9aa5ce;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>nginx + mod_zip - streaming archive demo</h1>
+    <p>
+      ZIP archives assembled on-the-fly from local and remote files,
+      zero disk buffering. Uses <a href="https://github.com/evanmiller/mod_zip/commit/a9f9afa441117831cc712a832c98408b3f0416f6"
+                                   target="_blank" style="color: var(--accent)">mod_zip</a> commit with support for omitting CRC32 from the manifest.
+    </p>
+  </header>
+
+  <div class="arch-box">
+    <strong>Request flow</strong>
+    <code>
+      Client
+      <span class="arrow">→</span> nginx (mod_zip)
+      <span class="arrow">→</span> [subrequest] PHP /api/download/*
+      <span class="arrow">→</span> X-Archive-Files manifest returned
+      <span class="arrow">→</span> mod_zip fetches each file via internal subrequest
+      <span class="arrow">→</span> streams ZIP to client without touching disk
+    </code>
+  </div>
+
+  <div class="section-title">Archive variants</div>
+  <div class="cards">
+
+    <!-- LOCAL -->
+    <div class="card">
+      <div class="card-header">
+        <span class="badge badge-local">local</span>
+        <h2>Local files only</h2>
+      </div>
+      <p>
+        3 sample files served from the container filesystem. nginx resolves
+        <code style="font-family:monospace;font-size:12px">/local-files/*</code>
+        as an <em>internal</em> alias — the path is never reachable from the browser directly.
+      </p>
+      <div class="file-list">
+        <span>data.csv</span><span>config.json</span><span>lorem.txt</span>
+      </div>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="/api/download/local" download="local-files.zip">
+          ↓ Download ZIP
+        </a>
+        <button class="btn btn-secondary" onclick="showManifest('local', this)">
+          { } View manifest
+        </button>
+      </div>
+      <div class="json-panel" id="panel-local">
+        <button class="close-btn" onclick="closePanel('local')">×</button>
+        <pre id="pre-local">Loading…</pre>
+      </div>
+    </div>
+
+    <!-- REMOTE -->
+    <div class="card">
+      <div class="card-header">
+        <span class="badge badge-remote">remote</span>
+        <h2>Remote files via nginx proxy</h2>
+      </div>
+      <p>
+        Real source files from the mod_zip GitHub repo, fetched through the
+        <code style="font-family:monospace;font-size:12px">/proxy-remote/</code>
+        nginx internal location which proxies
+        <code style="font-family:monospace;font-size:12px">raw.githubusercontent.com</code>.
+        PHP never downloads them — nginx streams them directly into the ZIP.
+      </p>
+      <div class="file-list">
+        <span>remote/Makefile</span><span>remote/ngx_http_zip_file.c</span>
+        <span>remote/README.md</span><span>remote/CHANGES</span><span>remote/LICENSE</span>
+      </div>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="/api/download/remote" download="remote-files.zip">
+          ↓ Download ZIP
+        </a>
+        <button class="btn btn-secondary" onclick="showManifest('remote', this)">
+          { } View manifest
+        </button>
+      </div>
+      <div class="json-panel" id="panel-remote">
+        <button class="close-btn" onclick="closePanel('remote')">×</button>
+        <pre id="pre-remote">Loading…</pre>
+      </div>
+    </div>
+
+    <!-- MIXED -->
+    <div class="card">
+      <div class="card-header">
+        <span class="badge badge-mixed">mixed</span>
+        <h2>Mixed archive with subfolder for remote files</h2>
+      </div>
+      <p>
+        Combines both sets into a single archive:
+        <code style="font-family:monospace;font-size:12px">/</code> (filesystem)
+        and <code style="font-family:monospace;font-size:12px">remote/</code> (proxied).
+        The manifest has 8 entries — CRC32 of remote files are all omitted.
+      </p>
+      <div class="file-list">
+        <span>data.csv</span><span>config.json</span><span>lorem.txt</span>
+        <span>remote/Makefile</span><span>remote/README.md</span>
+        <span>remote/ngx_http_zip_file.c</span><span>remote/CHANGES</span>
+        <span>remote/LICENCE</span>
+      </div>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="/api/download/mixed" download="mixed-files.zip">
+          ↓ Download ZIP
+        </a>
+        <button class="btn btn-secondary" onclick="showManifest('mixed', this)">
+          { } View manifest
+        </button>
+      </div>
+      <div class="json-panel" id="panel-mixed">
+        <button class="close-btn" onclick="closePanel('mixed')">×</button>
+        <pre id="pre-mixed">Loading…</pre>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="how-it-works">
+    <h3>How it works — step by step</h3>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <strong>Client requests</strong> <code>/api/download/mixed</code>.
+        nginx routes this to PHP-FPM via FastCGI.
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <strong>PHP builds a manifest</strong> — a newline-delimited list of
+        <code>ec4bf551  1234  /location/file.ext  name-in-zip</code> lines —
+        and sets it as the response body.
+        The response also carries <code>X-Archive-Files: zip</code>.
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <strong>mod_zip intercepts</strong> the <code>X-Archive-Files</code> header
+        and discards the PHP response body. It starts building a ZIP stream.
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-body">
+        <strong>For each file in the manifest</strong>, mod_zip issues an
+        <em>internal nginx subrequest</em> to the listed URL.
+        Local files hit the <code>/local-files/</code> alias.
+        Remote files hit <code>/proxy-remote/</code>, which proxies GitHub.
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">5</div>
+      <div class="step-body">
+        <strong>ZIP data streams to the client</strong> chunk by chunk —
+        no temp file, no buffering. The patched build handles missing CRC32
+        gracefully.
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  const cache = {};
+
+  async function showManifest(key, btn) {
+    const panel = document.getElementById('panel-' + key);
+    const pre   = document.getElementById('pre-' + key);
+
+    if (panel.classList.contains('open')) {
+      closePanel(key);
+      return;
+    }
+
+    panel.classList.add('open');
+    if (cache[key]) { pre.textContent = cache[key]; return; }
+
+    pre.innerHTML = '<span class="spinner"></span>  fetching manifest…';
+    try {
+      const r = await fetch('/api/manifest/' + key);
+      const j = await r.json();
+      const txt = JSON.stringify(j, null, 2);
+      cache[key] = txt;
+      pre.textContent = txt;
+    } catch (e) {
+      pre.textContent = 'Error: ' + e.message;
+    }
+  }
+
+  function closePanel(key) {
+    document.getElementById('panel-' + key).classList.remove('open');
+  }
+</script>
+</body>
+</html>

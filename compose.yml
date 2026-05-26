@@ -1,0 +1,27 @@
+services:
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    ports:
+      - "8099:80"
+    volumes:
+      - ./nginx/html:/usr/share/nginx/html:ro
+      - ./sample-files:/var/www/sample-files:ro
+    depends_on:
+      - php
+    networks:
+      - demo
+
+  php:
+    build:
+      context: ./php
+      dockerfile: Dockerfile
+    volumes:
+      - ./sample-files:/var/www/sample-files:ro
+    networks:
+      - demo
+
+networks:
+  demo:
+    driver: bridge
